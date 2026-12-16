@@ -401,6 +401,45 @@ void testDownloadOnlyFullRun() {
     assert(written == content);
 }
 
+
+// Regression: a non-directory holding the download folder's name (on Switch a
+// FAT folder with the archive bit, which HOS treats as a concatenation file)
+// must fail at mkdir with a clear ENOTDIR, not later with a cryptic
+// "Unable to create download resume state: No such file or directory".
+void testBlockedDownloadDirectoryReportsNotDirectory(bool split) {
+    const std::string root = "/tmp/pipensx-blocked-dir-test";
+    system(("rm -rf " + root).c_str());
+    mkdir(root.c_str(), 0755);
+    const std::string data = root + "/data";
+    { std::ofstream blocker(data); blocker << "x"; }
+
+    std::string content(100000, 'x');
+    std::vector<std::pair<std::string, std::string>> script = {
+        {"createtorrent", "{\"success\":true,\"data\":{\"torrent_id\":42}}"},
+        {"mylist", infoReadyJson("Example/file.bin", content.size())},
+        {"requestdl", "{\"success\":true,\"data\":\"https://x/dl\"}"},
+    };
+    TorboxProvider provider("k", scriptedTransport(&script));
+    DebridTransfer transfer(provider, memoryFetcher(content));
+    DebridTaskSpec spec;
+    spec.taskId = "aabbccddaabbccddaabbccddaabbccddaabbccdd";
+    spec.magnet = "magnet:?xt=urn:btih:" + spec.taskId;
+    spec.dataPath = data;
+    spec.workingRoot = root;
+    spec.mode = TransferMode::DownloadOnly;
+    spec.forceSplitDownloads = split;
+    std::string debridId, error;
+    DebridRunResult result = transfer.run(
+        spec, [] { return false; }, [](const DebridProgress&) {}, debridId,
+        error);
+    assert(result == DebridRunResult::Failed);
+    std::fprintf(stderr, "[blocked-dir split=%d] %s\n", split ? 1 : 0,
+                 error.c_str());
+    assert(error.find("Unable to create the download directory") !=
+           std::string::npos);
+    assert(error.find(std::strerror(ENOTDIR)) != std::string::npos);
+}
+
 void testDownloadReceivesWhileWriterIsBusy() {
     const std::string root = "/tmp/pipensx-buffered-disk-test";
     system(("rm -rf " + root).c_str());
@@ -3293,6 +3332,8 @@ void testHttpsOnlyProviderRejectsPlaintextLink() {
 }
 
 int main() {
+    testBlockedDownloadDirectoryReportsNotDirectory(false);
+    testBlockedDownloadDirectoryReportsNotDirectory(true);
     testFourPackagesResumeAfterRepeatedInterruptions();
     assert(curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK);
     testHttpConnectionReuse(false);

@@ -242,6 +242,25 @@ private:
     bool stopped_ = false;
 };
 
+// One mkdir level where EEXIST only counts when the name is already a
+// directory (same rule as storage.c mkdir_one, B2). On Switch a FAT folder
+// with the archive bit set is a concatenation *file* to HOS: mkdir reports
+// EEXIST, yet opening a child later fails with a cryptic ENOENT.
+bool mkdirOneChecked(const char* path) {
+    if (mkdir(path, 0755) == 0)
+        return true;
+    if (errno != EEXIST)
+        return false;
+    struct stat st {};
+    if (stat(path, &st) != 0)
+        return false;
+    if (!S_ISDIR(st.st_mode)) {
+        errno = ENOTDIR;
+        return false;
+    }
+    return true;
+}
+
 bool makeDirectories(const std::string& path) {
     if (path.empty())
         return false;
@@ -264,12 +283,12 @@ bool makeDirectories(const std::string& path) {
     for (char* p = start; *p; ++p) {
         if (*p == '/') {
             *p = '\0';
-            if (mkdir(buffer, 0755) != 0 && errno != EEXIST)
+            if (!mkdirOneChecked(buffer))
                 return false;
             *p = '/';
         }
     }
-    return mkdir(buffer, 0755) == 0 || errno == EEXIST;
+    return mkdirOneChecked(buffer);
 }
 
 std::string parentDir(const std::string& path) {
@@ -360,8 +379,11 @@ bool saveSplitResume(const std::string& localPath, uint64_t offset,
     std::remove(tmp.c_str());
     FILE* file = std::fopen(tmp.c_str(), "wb");
     if (!file) {
+        const int savedErrno = errno ? errno : EIO;
         error = std::string("Unable to create download resume state: ") +
-                std::strerror(errno ? errno : EIO);
+                std::strerror(savedErrno);
+        log_msg("[storage] resume state open failed '%s': %s\n", tmp.c_str(),
+                std::strerror(savedErrno));
         return false;
     }
     bool ok = std::fprintf(file, "%llu\n",
@@ -1869,7 +1891,10 @@ Step downloadPlainFile(RunContext& ctx, size_t kthSelected,
     std::string localPath = ctx.spec.dataPath + "/" + rel;
     std::string parent = parentDir(localPath);
     if (!parent.empty() && !makeDirectories(parent)) {
-        ctx.error = "Unable to create the download directory.";
+        ctx.error = std::string("Unable to create the download directory: ") +
+                    std::strerror(errno ? errno : EIO);
+        diagnostic_error("storage", "debrid_mkdir", "dir=%s error=%s",
+                         parent.c_str(), ctx.error.c_str());
         return Step::Failed;
     }
 

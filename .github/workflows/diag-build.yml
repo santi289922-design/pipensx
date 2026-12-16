@@ -1,0 +1,38 @@
+name: diag-build
+# Builds the diagnostic fs_probe.nro and the patched pipensx.nro inside the
+# official devkitPro container (same image and steps as ci.yml "switch").
+on:
+  push:
+    branches: [fix/debrid-resume-enotdir]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: devkitpro/devkita64:latest
+    env:
+      DEVKITPRO: /opt/devkitpro
+      CMAKE_BUILD_PARALLEL_LEVEL: "1"
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates zstd
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build fs_probe.nro
+        run: make -C tools/fs_probe
+      - name: Install Switch portlibs
+        run: scripts/install_switch_portlibs.sh
+      - name: Build patched pipensx.nro
+        run: make switch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pipensx-diag-nros
+          path: |
+            tools/fs_probe/fs_probe.nro
+            build-switch/pipensx.nro
+          if-no-files-found: error
+          retention-days: 7
