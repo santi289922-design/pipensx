@@ -38,3 +38,24 @@ jobs:
             build-switch/pipensx-fix.nro
           if-no-files-found: error
           retention-days: 7
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pipensx-diag-nros
+          path: out
+      - name: Publish NROs as a pre-release of this fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="diag-${{ github.run_number }}"
+          find out -name '*.nro' -exec cp {} . \;
+          sha256sum *.nro > SHA256SUMS.txt
+          gh release create "$tag" fs_probe.nro pipensx-fix.nro SHA256SUMS.txt \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --prerelease --title "$tag (diagnostic build, not for general use)" \
+            --notes "fs_probe 1.1 + pipensx with ASCII-safe on-disk names for non-ASCII debrid files."
