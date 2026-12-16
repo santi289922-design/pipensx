@@ -28,8 +28,6 @@ jobs:
         run: scripts/install_switch_portlibs.sh
       - name: Build patched pipensx.nro
         run: |
-          # Distinct name in the homebrew menu so it can't be confused with the original.
-          sed -i 's/set(APP_TITLE "pipensx")/set(APP_TITLE "pipensx FIX (prueba)")/' CMakeLists.txt
           grep -n 'set(APP_TITLE' CMakeLists.txt
           make switch
           cp build-switch/pipensx.nro build-switch/pipensx-fix.nro
