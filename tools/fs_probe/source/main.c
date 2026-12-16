@@ -87,7 +87,7 @@ int main(void) {
     PadState pad; padInitializeDefault(&pad);
     mkdirs(BASE);
     g_log = fopen(BASE "/probe.log", "w");
-    LOG("fs_probe 1.0  (pipensx debrid split-path reproduction)\n");
+    LOG("fs_probe 1.1  (pipensx debrid split-path reproduction)\n");
 
     int bad = 0;
     // A/B: same >4 GiB code path, ASCII vs Unicode names (authorized-name stand-ins).
@@ -100,6 +100,13 @@ int main(void) {
     // F: pipensx-style download folder name (safeComponent) + Unicode leaf.
     bad += scenario("F_folder_unicode", BASE "/downloads/Nintendo_Switch_Prueba_ABC_5_NRORUSMulti12-00000000",
                     "[Nintendo Switch] Prueba de nombre (\xd0\xbf\xd0\xbe\xd1\x80\xd1\x82 ABC 5) [NRO][RUSMulti12].zip");
+
+    // I: names produced by the functional fix (diskSafeComponent) must be writable.
+    bad += scenario("I_fix_mixed", BASE "/I", "[Nintendo Switch] Prueba de nombre (_ ABC 5) [NRO][RUSMulti12]~60ca32.zip");
+    bad += scenario("I_fix_cyr",   BASE "/I", "_~41bb03.bin");
+    // J: other non-ASCII classes, to document what Horizon accepts.
+    bad += scenario("J_latin_accents", BASE "/J", "caf\xc3\xa9 \xc3\xb1and\xc3\xba.bin");
+    bad += scenario("J_cjk",           BASE "/J", "\xe6\x97\xa5\xe6\x9c\xac.bin");
 
     // G: how HOS sees the existing failing task folder (read-only + 1 tmp file create/delete).
     const char* task = "sdmc:/switch/pipensx/downloads/Nintendo_Switch_Grand_Theft_Auto_V__GTA_5_NRORUSMulti12-2df1555c";

@@ -491,6 +491,79 @@ bool splitDownloadOffset(const std::string& localPath, uint64_t expected,
 
 namespace {
 
+// Horizon's SD filesystem rejects non-ASCII (e.g. Cyrillic) entry names with
+// "No such file or directory" (pipensx log: stage=storage tag=debrid_resume
+// on '[Nintendo Switch] ... (порт ...) ....zip'; same symptom as B2). The
+// remote name is kept for display; only the on-disk component is mapped:
+// every run of non-ASCII code points becomes '_' and an FNV-1a tag of the
+// original component keeps distinct names distinct. ASCII names are untouched.
+std::string diskSafeComponent(const std::string& comp) {
+    bool needs = false;
+    for (unsigned char c : comp)
+        if (c >= 0x80) { needs = true; break; }
+    if (!needs)
+        return comp;
+    std::string out;
+    out.reserve(comp.size());
+    bool lastUnderscore = false;
+    for (size_t i = 0; i < comp.size();) {
+        const unsigned char c = static_cast<unsigned char>(comp[i]);
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+            lastUnderscore = c == '_';
+            ++i;
+            continue;
+        }
+        size_t len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        i += len;
+        if (!lastUnderscore) {
+            out.push_back('_');
+            lastUnderscore = true;
+        }
+    }
+    uint32_t h = 2166136261u;
+    for (unsigned char c : comp) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    char tag[16];
+    std::snprintf(tag, sizeof(tag), "~%06x", h & 0xFFFFFFu);
+    const size_t dot = out.find_last_of('.');
+    if (dot != std::string::npos && dot > 0 && out.size() - dot <= 10)
+        out.insert(dot, tag);
+    else
+        out += tag;
+    return out;
+}
+
+std::string diskSafeRelative(const std::string& rel) {
+    std::string out;
+    size_t start = 0;
+    while (true) {
+        size_t slash = rel.find('/', start);
+        out += diskSafeComponent(slash == std::string::npos
+                                     ? rel.substr(start)
+                                     : rel.substr(start, slash - start));
+        if (slash == std::string::npos)
+            break;
+        out.push_back('/');
+        start = slash + 1;
+    }
+    return out;
+}
+
+} // namespace
+
+#ifdef __SWITCH__
+static std::atomic<bool> gDiskSafeNames{true};
+#else
+static std::atomic<bool> gDiskSafeNames{false};
+#endif
+bool diskSafeNamesEnabled() { return gDiskSafeNames.load(); }
+void setDiskSafeNamesForTesting(bool enabled) { gDiskSafeNames.store(enabled); }
+
+namespace {
+
 std::string sanitizeRelative(const std::string& name,
                              const std::string& torrentName, bool& ok) {
     ok = true;
@@ -517,7 +590,7 @@ std::string sanitizeRelative(const std::string& name,
             break;
         start = slash + 1;
     }
-    return rel;
+    return diskSafeNamesEnabled() ? diskSafeRelative(rel) : rel;
 }
 
 std::string baseName(const std::string& path) {
